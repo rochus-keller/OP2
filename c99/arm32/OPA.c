@@ -413,7 +413,7 @@ void OPA$Get$Comment() {
             OPM$Mark(5, OPM$errpos);
             goto __491;
         }
-    }    __491:
+    }    __491:;
 
 }
 
@@ -1754,7 +1754,7 @@ void OPA$_$9$init$(OPA$_$9* obj, unsigned int n) {
                 OPM$err(501);
                 goto __1456;
             }
-        }        __1456:
+        }        __1456:;
 
     }
     switch( cat ) { 

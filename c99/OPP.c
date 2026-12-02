@@ -1069,7 +1069,7 @@ void OPP$FormalParameters(OPT$Object* firstPar, OPT$Struct* resTyp, int8_t sysfl
             } else { 
                 goto __722;
             }
-        }        __722:
+        }        __722:;
 
     }
     OPP$CheckSym(22);
@@ -1248,7 +1248,7 @@ void OPP$TypeDecl(OPT$Struct* typ, OPT$Struct* banned, OPT$Object owner) {
             goto __865;
         }
         OPS$Get(&OPP$sym);
-    }    __865:
+    }    __865:;
 
 }
 
@@ -1386,7 +1386,7 @@ void OPP$selector(OPT$Node* x) {
         } else { 
             goto __889;
         }
-    }    __889:
+    }    __889:;
 
 }
 
@@ -1727,7 +1727,7 @@ void OPP$Sets(OPT$Node* x) {
             if( (!OPP$UndefFlag) ) { 
                 OPB$Op(6, &(*x), y);
             }
-        }        __1167:
+        }        __1167:;
 
     } else { 
         (*x) = OPB$EmptySet();
@@ -2134,7 +2134,7 @@ void OPP$ProcedureDeclaration$Body(int8_t* mode, int8_t* prio, OPT$Object* proc,
                 ext[0] = (uint8_t)(n);
                 goto __1419;
             }
-        }        __1419:
+        }        __1419:;
 
     } else { 
         OPP$CheckSym(41);
@@ -2456,7 +2456,7 @@ void OPP$CaseLabelList(OPT$Node* lab, int16_t LabelForm, int16_t* n, MIC$AP tab)
         } else { 
             goto __1584;
         }
-    }    __1584:
+    }    __1584:;
 
 }
 
@@ -3211,7 +3211,7 @@ void OPP$StatSeq(OPT$Node* stat) {
         } else { 
             goto __1804;
         }
-    }    __1804:
+    }    __1804:;
 
 }
 

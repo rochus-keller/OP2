@@ -556,7 +556,7 @@ void OPS$DefaultGet$Comment() {
             OPS$err(5);
             goto __288;
         }
-    }    __288:
+    }    __288:;
 
 }
 

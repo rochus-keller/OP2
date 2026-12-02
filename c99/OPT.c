@@ -1134,7 +1134,7 @@ void OPT$InsertImport(OPT$Object obj, OPT$Object root) {
             (*obj).mnolev = (*root).mnolev;
             return;
         }
-    }    __769:
+    }    __769:;
 
 }
 
@@ -1214,7 +1214,7 @@ void OPT$ReadString(Files$Rider* R, MIC$AP string) {
             ((uint8_t*)string.$)[i] = ch;
             i++;
         }
-    }    __837:
+    }    __837:;
 
 }
 

@@ -597,7 +597,7 @@ void OPA$Get$Comment() {
             OPM$Mark(5, OPM$errpos);
             goto __511;
         }
-    }    __511:
+    }    __511:;
 
 }
 
@@ -1477,7 +1477,7 @@ void OPA$_$14$init$(OPA$_$14* obj, unsigned int n) {
                     goto __1110;
                 }
                 OPA$Get(&OPA$sym);
-            }            __1110:
+            }            __1110:;
 
         }
         OPA$GenCode(ind, (MIC$AP){3, op.$});
@@ -1510,7 +1510,7 @@ void OPA$ParseTarget() {
         } else { 
             OPM$err(19);
         }
-    }    __1124:
+    }    __1124:;
 
 }
 

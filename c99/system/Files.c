@@ -107,7 +107,7 @@ struct Files$Rider$Class$ Files$Rider$class$ = {
             } while( !(ch == 0) );
             goto __67;
         }
-    }    __67:
+    }    __67:;
 
 }
 

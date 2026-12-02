@@ -1438,6 +1438,7 @@ MODULE OPL; (** non-portable *)
     ELSE OPO.GenSLL(instr.reg, src, base)
     END
    | Sar:
+    src := SignExt(T5, src, size);
     IF mode = ImmReg THEN OPO.GenSRAI(instr.reg, src, SHORT(instr.src2))
     ELSE OPO.GenSRA(instr.reg, src, base)
     END
@@ -1491,6 +1492,16 @@ MODULE OPL; (** non-portable *)
   DecCheckReg(instr.dest, src, base, inx)
  END Gen3;
 
+ PROCEDURE SignExt(rd, rs: SHORTINT; size: LONGINT): SHORTINT;
+ (* 8/16-bit operands are loaded zero-extended: sign-extend rs into rd for
+    operations whose result depends on the sign; returns the register to use *)
+ BEGIN
+  IF size = Bit16 THEN OPO.GenSLLI(rd, rs, 16); OPO.GenSRAI(rd, rd, 16); RETURN rd
+  ELSIF size = Bit8 THEN OPO.GenSLLI(rd, rs, 24); OPO.GenSRAI(rd, rd, 24); RETURN rd
+  ELSE RETURN rs
+  END
+ END SignExt;
+
  PROCEDURE GenAbs(VAR instr: Instruction);
  (* abs: absolute value *)
  (* RV32: if x < 0, negate it. Use SRA to get sign, XOR+SUB to negate conditionally. *)
@@ -1500,6 +1511,7 @@ MODULE OPL; (** non-portable *)
   dummy := none;
   AssignReg(instr.dest, src, dummy, dummy);
   IF instr.reg # src THEN OPO.GenMOV(instr.reg, src) END;
+  dummy := SignExt(instr.reg, instr.reg, (instr.op MOD 8) * 8); dummy := none;
   (* T0 = sign = x >> 31 (all 0s or all 1s) *)
   OPO.GenSRAI(T0, instr.reg, 31);
   (* x = (x XOR sign) - sign *)
@@ -1538,7 +1550,7 @@ MODULE OPL; (** non-portable *)
  (* div, mod: Oberon floor division/modulo
   RV32 DIV truncates toward zero. Oberon requires floor division. *)
   VAR
-   src, base, dummy: SHORTINT;
+   src, base, dummy, xs, xb: SHORTINT;
    mode: LONGINT;
    isDiv: BOOLEAN;
  BEGIN
@@ -1561,11 +1573,13 @@ MODULE OPL; (** non-portable *)
   END;
   dummy := none;
   AssignReg(instr.dest, src, base, dummy);
+  xs := SignExt(T5, src, (instr.op MOD 8) * 8);
+  xb := SignExt(T6, base, (instr.op MOD 8) * 8);
 
-  OPO.GenADDI(SP, SP, -4); OPO.GenSW(src, SP, 0);   (* push dividend *)
-  OPO.GenADDI(SP, SP, -4); OPO.GenSW(base, SP, 0);   (* push divisor *)
+  OPO.GenADDI(SP, SP, -4); OPO.GenSW(xs, SP, 0);   (* push dividend *)
+  OPO.GenADDI(SP, SP, -4); OPO.GenSW(xb, SP, 0);   (* push divisor *)
 
-  OPO.GenDIV(instr.reg, src, base);
+  OPO.GenDIV(instr.reg, xs, xb);
 
   OPO.GenADDI(SP, SP, -4); OPO.GenSW(instr.reg, SP, 0);  (* push quotient *)
   (* Stack: [quotient(SP+0), divisor(SP+4), dividend(SP+8)] *)
@@ -1577,11 +1591,14 @@ MODULE OPL; (** non-portable *)
   OPO.GenLW(instr.reg, SP, 8);   (* dividend *)
   OPO.GenSUB(T0, instr.reg, T0); (* T0 = remainder *)
 
-  (* Floor correction: XOR remainder with divisor, check sign *)
+  (* Floor correction: only for a non-zero remainder whose sign differs
+     from the divisor's *)
+  OPO.GenSLTU(T6, X0, T0);            (* T6 = remainder # 0 *)
   OPO.GenLW(instr.reg, SP, 4);        (* divisor *)
   OPO.GenXOR(T0, T0, instr.reg);      (* T0 = remainder XOR divisor *)
   OPO.GenSRAI(T0, T0, 31);            (* T0 = sign fill (0 or -1) *)
-  EmitAndImm(T0, T0, 1);              (* T0 = correction (0 or 1) *)
+  EmitAndImm(T0, T0, 1);              (* T0 = sign differs (0 or 1) *)
+  OPO.GenAND(T0, T0, T6);             (* T0 = correction (0 or 1) *)
 
   OPO.GenLW(instr.reg, SP, 0);        (* quotient *)
   OPO.GenSUB(instr.reg, instr.reg, T0); (* corrected quotient *)
@@ -1639,6 +1656,10 @@ MODULE OPL; (** non-portable *)
   END;
   IF op = Cmp THEN
    (* CMP: store operands in T5, T6 for subsequent conditional branch *)
+   (* 8/16-bit operands are loaded zero-extended: sign-extend both to 32 bits
+      so signed compares work (INTEGER -5 < 0); sign extension is monotone
+      in unsigned order too, so CHAR/unsigned compares are unaffected.
+      Constants are sign-extended at compile time. *)
    IF (size = Bit16) OR (size = Bit8) THEN
     IF size = Bit16 THEN disp := 16 ELSE disp := 24 END;  (* shift amount *)
     OPO.GenSLLI(T5, reg, disp); OPO.GenSRAI(T5, T5, disp);
@@ -2359,13 +2380,25 @@ MODULE OPL; (** non-portable *)
  
 
  PROCEDURE GenEnter(locSize: LONGINT; scope: OPT.Object; sysflag: SHORTINT);
+  VAR off: LONGINT;
  BEGIN
   OPO.GenADDI(SP, SP, -8);
   OPO.GenSW(RA, SP, 4);
   OPO.GenSW(FP, SP, 0);
   OPO.GenMOV(FP, SP);
   IF locSize > 0 THEN
-   EmitSubImm(SP, SP, locSize)
+   EmitSubImm(SP, SP, locSize);
+   (* ptrinit/fullstackinit (on by default, honoured by the i386 backend):
+      zero the new frame [sp, s0), so pointer locals and pointer fields of
+      local records start as NIL instead of stale stack contents *)
+   IF OPM.ptrinit IN OPM.codeOptions THEN
+    IF locSize <= 64 THEN
+     off := 0; WHILE off < locSize DO OPO.GenSW(X0, SP, off); INC(off, 4) END
+    ELSE
+     OPO.GenMOV(T5, FP);
+     OPO.GenADDI(T5, T5, -4); OPO.GenSW(X0, T5, 0); OPO.GenBNE(T5, SP, -8)
+    END
+   END
   END
  END GenEnter;
 
@@ -3149,7 +3182,7 @@ MODULE OPL; (** non-portable *)
   OPM.ObjWInt(SHORT(nofptrs)); OPM.ObjWInt(nofrecs);
   OPM.ObjWInt(nofImp);
   OPM.ObjWInt(nofVarCons); OPM.ObjWInt(nofLinks - linkCorrection);
-  OPM.ObjWBytes(OPO.dsize, 4); OPM.ObjWInt(SHORT(OPO.csize)); OPM.ObjWInt(SHORT(OPO.pc DIV 4));
+  OPM.ObjWBytes(OPO.dsize, 4); OPM.ObjWInt(SHORT(OPO.csize)); OPM.ObjWInt(SHORT(OPO.pc DIV 4)); (* RV32: codeSize in words *)
   WriteName(modName);
   OPM.ObjW(EntryTag);
   i := 0; WHILE i < nofEntries DO OPM.ObjWInt(entry[i]); INC(i) END;
