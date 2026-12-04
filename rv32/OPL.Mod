@@ -357,6 +357,7 @@ MODULE OPL; (** non-portable *)
      last Fstore, needed when the result was stored to a local before RETURN. *)
   currentProcRetForm: SHORTINT;
   lastFstoreFreg: SHORTINT;
+  lastFDest: SHORTINT;	(* register of the last floating-point result (AssignFreg) *)
 
 
  PROCEDURE ClearLRealHi;
@@ -704,7 +705,8 @@ MODULE OPL; (** non-portable *)
  BEGIN
   GetFreg(freg);
   fregTab[freg] := pReg;
-  OPIR.Instr[pReg].reg := freg
+  OPIR.Instr[pReg].reg := freg;
+  lastFDest := freg
  END AssignFreg;
 
  PROCEDURE FindFreg(pReg: LONGINT; VAR freg: SHORTINT);
@@ -2545,6 +2547,8 @@ MODULE OPL; (** non-portable *)
    IF val = Nil THEN val := elseLabel
    ELSE val := OPIR.Instr[val].pc
    END;
+   (* code offsets in words *)
+   val := val DIV 4;
    IF from = to THEN
     IF caseFixup >= 32768 THEN val := (caseFixup - 10000H) * 10000H + val
     ELSE val := caseFixup * 10000H + val
@@ -2667,7 +2671,7 @@ MODULE OPL; (** non-portable *)
   END;
   RegErr := FALSE;
   nofFwdFixups := 0;
-  currentProcRetForm := 0; lastFstoreFreg := -1;
+  currentProcRetForm := 0; lastFstoreFreg := -1; lastFDest := -1;
   i := 0;
   WHILE ~OPO.CodeErr & ~RegErr & (i < pSize) DO
    node := OPIR.Instr[i].node;
@@ -2761,17 +2765,19 @@ MODULE OPL; (** non-portable *)
      | Leave:
       (* leave: procedure epilogue (without ret)
          RV32: MV sp, s0; LW s0, 0(sp); LW ra, 4(sp); ADDI sp, sp, 8 *)
-      (* A REAL result is returned in f0; it is still in the register the
-         result expression was computed in, or, if it was stored to a local
-         first, in the register of the last Fstore. *)
+      (* A REAL result is returned in f0.  RETURN evaluates the result
+         expression last, so it is in the register of the last floating-point
+         result (lastFDest); scanning fregTab for the first occupied register
+         picked up stale registers (e.g. of an earlier compare).  The last
+         Fstore register remains the fallback. *)
       IF currentProcRetForm = Real THEN
-       k := 1;
-       WHILE (k < MaxFRegs) & (fregTab[k] = free) DO INC(k) END;
-       IF k < MaxFRegs THEN OPO.GenFSGNJS(0, k, k)
+       IF lastFDest > 0 THEN OPO.GenFSGNJS(0, lastFDest, lastFDest)
        ELSIF lastFstoreFreg > 0 THEN OPO.GenFSGNJS(0, lastFstoreFreg, lastFstoreFreg)
        END
       END;
-      currentProcRetForm := 0; lastFstoreFreg := -1;
+      (* keep currentProcRetForm (set at Enter): every RETURN emits its own
+         Leave, and the later ones must move their REAL result to f0 too *)
+      lastFstoreFreg := -1;
       OPO.GenMOV(SP, FP);
       OPO.GenLW(FP, SP, 0);
       OPO.GenLW(RA, SP, 4);
