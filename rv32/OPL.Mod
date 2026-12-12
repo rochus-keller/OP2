@@ -294,8 +294,8 @@ MODULE OPL; (** non-portable *)
   VarConsLinkTable = POINTER TO ARRAY OF VarConsLinkRec;
 
   SavedRegRec = RECORD
-   reg: ARRAY MaxGPRs OF INTEGER;  (* saved GPR allocation states *)
-   freg: ARRAY MaxFRegs OF INTEGER; (* saved FPU allocation states *)
+   reg: ARRAY MaxGPRs OF LONGINT;  (* saved GPR allocation states *)
+   freg: ARRAY MaxFRegs OF LONGINT; (* saved FPU allocation states *)
   END;
 
   PtrTable = POINTER TO ARRAY OF LONGINT;
@@ -429,22 +429,22 @@ MODULE OPL; (** non-portable *)
  PROCEDURE RegToGPR(reg: SHORTINT): SHORTINT;
  (* Convert regTab index (0..22) to RV32 GPR number *)
  BEGIN
-  IF reg <= 7 THEN RETURN SHORT(A0 + reg) (* a0-a7: x10-x17 *)
-  ELSIF reg <= 9 THEN RETURN SHORT(T1 + (reg - 8)) (* t1-t2: x6-x7 *)
-  ELSIF reg <= 11 THEN RETURN SHORT(T3 + (reg - 10)) (* t3-t4: x28-x29 *)
+  IF reg <= 7 THEN RETURN A0 + reg (* a0-a7: x10-x17 *)
+  ELSIF reg <= 9 THEN RETURN T1 + (reg - 8) (* t1-t2: x6-x7 *)
+  ELSIF reg <= 11 THEN RETURN T3 + (reg - 10) (* t3-t4: x28-x29 *)
   ELSIF reg = 12 THEN RETURN S1 (* s1: x9 *)
-  ELSE RETURN SHORT(S2 + (reg - 13)) (* s2-s11: x18-x27 *)
+  ELSE RETURN S2 + (reg - 13) (* s2-s11: x18-x27 *)
   END
  END RegToGPR;
 
  PROCEDURE GPRToReg(gpr: SHORTINT): SHORTINT;
  (* Convert RV32 GPR number to regTab index *)
  BEGIN
-  IF (gpr >= A0) & (gpr <= A7) THEN RETURN SHORT(gpr - A0) (* a0-a7 -> 0-7 *)
-  ELSIF (gpr >= T1) & (gpr <= T2) THEN RETURN SHORT(8 + (gpr - T1)) (* t1-t2 -> 8-9 *)
-  ELSIF (gpr >= T3) & (gpr <= T4) THEN RETURN SHORT(10 + (gpr - T3)) (* t3-t4 -> 10-11 *)
+  IF (gpr >= A0) & (gpr <= A7) THEN RETURN gpr - A0 (* a0-a7 -> 0-7 *)
+  ELSIF (gpr >= T1) & (gpr <= T2) THEN RETURN 8 + (gpr - T1) (* t1-t2 -> 8-9 *)
+  ELSIF (gpr >= T3) & (gpr <= T4) THEN RETURN 10 + (gpr - T3) (* t3-t4 -> 10-11 *)
   ELSIF gpr = S1 THEN RETURN 12 (* s1 -> 12 *)
-  ELSIF (gpr >= S2) & (gpr <= S11) THEN RETURN SHORT(13 + (gpr - S2)) (* s2-s11 -> 13-22 *)
+  ELSIF (gpr >= S2) & (gpr <= S11) THEN RETURN 13 + (gpr - S2) (* s2-s11 -> 13-22 *)
   ELSE RETURN none
   END
  END GPRToReg;
@@ -831,7 +831,7 @@ MODULE OPL; (** non-portable *)
     OPO.PutWordAt(offset, (old MOD 1000H) +
      (LONG(link[index].offset) MOD 10000H) * 1000H)   (* unsigned 16-bit word count *)
    END;
-   link[index].offset := (offset DIV 4) MOD 10000H
+   link[index].offset := SHORT((offset DIV 4) MOD 10000H)
   END
  END AddLink;
 
@@ -1808,8 +1808,13 @@ MODULE OPL; (** non-portable *)
    ELSE HALT(BUG); cc := ccEQ
    END;
    IF instrNr >= target THEN
-    (* Backward conditional branch: target PC is known *)
-    OPO.EmitCondBranch(cc, OPIR.Instr[target].pc - OPO.pc)
+    (* Backward conditional branch: target PC is known; B-type reaches only -4096 *)
+    IF OPIR.Instr[target].pc - OPO.pc >= -4096 THEN
+     OPO.EmitCondBranch(cc, OPIR.Instr[target].pc - OPO.pc)
+    ELSE
+     OPO.EmitCondBranch(OPO.InvertCC(cc), 8);
+     OPO.GenJAL(X0, OPIR.Instr[target].pc - OPO.pc)
+    END
    ELSE
     (* Forward conditional branch: emit inverted branch + JAL placeholder *)
     OPO.EmitCondBranch(OPO.InvertCC(cc), 8);
@@ -1912,7 +1917,7 @@ MODULE OPL; (** non-portable *)
   VAR src1, src2: SHORTINT;
  BEGIN
   ASSERT((OPIR.Instr[instr.src2].reg >= 0) & (OPIR.Instr[instr.src1].reg # none));
-  IF OPIR.Instr[instr.src1].reg < 0 THEN src1 := SHORT(-2 - OPIR.Instr[instr.src1].reg)
+  IF OPIR.Instr[instr.src1].reg < 0 THEN src1 := -2 - OPIR.Instr[instr.src1].reg
   ELSE
    src1 := OPIR.Instr[instr.src1].reg;
    FreeReg(src1)
@@ -2778,6 +2783,16 @@ MODULE OPL; (** non-portable *)
       (* keep currentProcRetForm (set at Enter): every RETURN emits its own
          Leave, and the later ones must move their REAL result to f0 too *)
       lastFstoreFreg := -1;
+      (* the RETURN value sits in its result register (useReg hint) and has
+         no further use: release it, else every RETURN inside a statement
+         sequence leaks one register (err 215 after ~20 RETURNs) *)
+      k := 0;
+      WHILE k < MaxGPRs DO
+       IF (regTab[k] >= 0) & (OPIR.Instr[regTab[k]].hint >= 0) & (OPIR.Instr[regTab[k]].hint < 32)
+         & (OPIR.Instr[regTab[k]].hint IN useReg) THEN regTab[k] := free
+       END;
+       INC(k)
+      END;
       OPO.GenMOV(SP, FP);
       OPO.GenLW(FP, SP, 0);
       OPO.GenLW(RA, SP, 4);
