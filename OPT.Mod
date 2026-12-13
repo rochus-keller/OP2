@@ -841,7 +841,7 @@ MODULE OPT; (* non-portable *)
  END ReadString;
 
  PROCEDURE Imp(VAR impName, modName: OPS.Name; VAR M: Module);
-  VAR R: Files.Rider; i: INTEGER; tag: LONGINT; done: BOOLEAN; mode: SHORTINT; obj, last: Object; tdum: Struct;
+  VAR R: Files.Rider; i: INTEGER; tag: LONGINT; done: BOOLEAN; mode: SHORTINT; obj, last, aliases: Object; tdum: Struct;
    new, operator: BOOLEAN;
    
   PROCEDURE^InStruct(VAR typ: Struct; par: BOOLEAN);
@@ -1030,7 +1030,7 @@ MODULE OPT; (* non-portable *)
    IF done THEN GetImports;
     IF OPM.noerr THEN
      i:=0; WHILE i<nofmod DO modules[i].nofreimp:=0; INC(i) END;
-     last:=NIL; Files.ReadNum(R, tag);
+     last:=NIL; aliases:=NIL; Files.ReadNum(R, tag);
      IF tag=SFconst THEN mode:=Con; Files.ReadNum(R, tag);
       WHILE tag < SFvar DO InObj; InConst; Files.ReadNum(R, tag) END
      END;
@@ -1059,7 +1059,7 @@ MODULE OPT; (* non-portable *)
       WHILE tag < SFtyp DO NEW(obj); obj.vis:=external; obj.mode:=Typ;
        InStruct(obj.typ, FALSE); ReadString(R, obj.name); 
        IF obj.typ.strobj.vis = internal THEN  INCL(obj.typ.strobj.flag, typeVisible)  END;
-       InsertImport(obj, M); CompOldSym(obj); 
+       InsertImport(obj, M); obj.nxtobj:=aliases; aliases:=obj;
        Files.ReadNum(R, tag)
       END
      END;
@@ -1071,6 +1071,7 @@ MODULE OPT; (* non-portable *)
       IF (last.mode = Typ) & (last.typ.form = Comp) & (last.typ.comp = Record) THEN SetTypFlags(last.typ) END;
       last := last.nxtobj
      END;
+     CompOldSym(aliases);
      Files.Close(Files.Base(R));
     END;
    ELSE 

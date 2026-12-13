@@ -85,7 +85,7 @@ MODULE OPP; (** non-portable *)
 
  CONST
   FTarget = 1; FExpr = 2; FAssign = 3; FCall = 4; FCond = 5; 
-  FParam = 6; FPassExpr = 7; FReturn = 9;
+  FParam = 6; FPassExpr = 7; FCase = 8; FReturn = 9;
   
  TYPE
   FixPtr = POINTER TO FixDesc;  (* late parsing *)
@@ -97,6 +97,9 @@ MODULE OPP; (** non-portable *)
   END;
   ObjFixDesc = RECORD (TypeFix)  obj: OPT.Object  END;
   StructFixDesc = RECORD (TypeFix)  typ: OPT.Struct  END;
+  ParamCheck = POINTER TO RECORD
+   fp, ap: OPT.Object; pos: LONGINT; checkNames: BOOLEAN; next: ParamCheck
+  END;
 
   
  VAR
@@ -112,6 +115,7 @@ MODULE OPP; (** non-portable *)
   scopeLock: BOOLEAN; (*current or any parent statement block locked *)
   
   FixList, FixLast: FixPtr;
+  ParamChecks: ParamCheck;
   ExtObj: OPT.Object;  (*for searching in the module scope*)
   inc: OPT.Object; (* the INC sproc, used by trace *)
   ptrToRec: OPT.Struct;
@@ -192,6 +196,21 @@ MODULE OPP; (** non-portable *)
  PROCEDURE NewCheck(obj: OPT.Object);
  BEGIN  ObjCheck[nofCheck].obj := obj;  ObjCheck[nofCheck].level := level;  INC(nofCheck)
  END NewCheck;
+
+ PROCEDURE CheckParameters(fp, ap: OPT.Object; checkNames: BOOLEAN);
+ VAR p, q: OPT.Object; check: ParamCheck;
+ BEGIN
+  p := fp; q := ap;
+  WHILE (p # NIL) & (q # NIL) DO
+   IF p.typ.incomplete OR q.typ.incomplete THEN
+    NEW(check); check.fp := fp; check.ap := ap; check.pos := OPM.errpos;
+    check.checkNames := checkNames; check.next := ParamChecks; ParamChecks := check;
+    RETURN
+   END;
+   p := p.link; q := q.link
+  END;
+  OPB.CheckParameters(fp, ap, checkNames)
+ END CheckParameters;
  
  PROCEDURE NewType(obj: OPT.Object); (*a new type is declared, do an early fix*)
  VAR  i: LONGINT; old: SHORTINT;
@@ -244,7 +263,7 @@ MODULE OPP; (** non-portable *)
      OPT.FindField(p.name, typ.BaseTyp, fwd, TRUE);
      IF (fwd # NIL) & (fwd.mode = TProc) THEN
       OPM.errpos := p.conval.intval;
-      OPB.CheckParameters (p.link.link, fwd.link.link, FALSE);
+      CheckParameters(p.link.link, fwd.link.link, FALSE);
      END;
      p.conval.intval := 0
     ELSIF p.mode = Fld THEN
@@ -1391,10 +1410,10 @@ MODULE OPP; (** non-portable *)
    IF (fwd # NIL) & (prio<126) THEN
     IF (mode = TProc) & redef THEN
      INCL(proc.flag, OPT.used);
-     OPB.CheckParameters (proc.link.link, fwd.link.link, FALSE);
+     CheckParameters(proc.link.link, fwd.link.link, FALSE);
      IF proc.link.mode # fwd.link.mode THEN err(115) END
     ELSE
-     OPB.CheckParameters (proc.link, fwd.link, TRUE)
+     CheckParameters(proc.link, fwd.link, TRUE)
     END;
     IF proc.typ # fwd.typ THEN err(117) END;
     IF ~redef THEN proc := fwd; OPT.topScope := fwd.scope 
@@ -1579,6 +1598,21 @@ MODULE OPP; (** non-portable *)
   END;
  END ProcedureDeclaration;
 
+ PROCEDURE CheckCaseLabel(LabelForm, f: INTEGER);
+ BEGIN
+  IF f IN intSet THEN
+   IF LabelForm < f THEN err(60) END
+  ELSIF LabelForm # f THEN err(60)
+  END
+ END CheckCaseLabel;
+
+ PROCEDURE CheckCaseSelector(x: OPT.Node);
+ BEGIN
+  IF (x.class = Ntype) OR (x.class = Nproc) THEN err(126)
+  ELSIF ~(x.typ.form IN {Char..LInt}) THEN err(125)
+  END
+ END CheckCaseSelector;
+
  PROCEDURE CaseLabelList(VAR lab: OPT.Node; LabelForm: INTEGER; VAR n: INTEGER; VAR tab: CaseTable);
   VAR x, y, lastlab: OPT.Node; i, f: INTEGER; xval, yval: LONGINT;
  BEGIN lab := NIL; lastlab := NIL;
@@ -1586,10 +1620,7 @@ MODULE OPP; (** non-portable *)
    IF f IN intSet + {Char} THEN  xval := x^.conval^.intval
    ELSE err(61); xval := 1
    END ;
-   IF f IN intSet THEN
-    IF LabelForm < f THEN err(60) END
-   ELSIF LabelForm # f THEN err(60)
-   END ;
+   IF LabelForm # Undef THEN CheckCaseLabel(LabelForm, f) END;
    IF sym = upto THEN
     OPS.Get(sym); ConstExpression(y); yval := y^.conval^.intval;
     IF (y^.typ^.form # f) & ~((f IN intSet) & (y^.typ^.form IN intSet)) THEN err(60) END ;
@@ -1688,6 +1719,11 @@ OPM.LogWStr("  failed");*)
    INC(i)
   END;
   
+  WHILE (ParamChecks # NIL) & OPM.noerr DO
+   OPM.errpos := ParamChecks.pos;
+   OPB.CheckParameters(ParamChecks.fp, ParamChecks.ap, ParamChecks.checkNames);
+   ParamChecks := ParamChecks.next
+  END;
   WHILE FixList # NIL DO
    OPT.topScope := FixList.scope; level := FixList.level;
    OPS.StartPlaying (FixList.stream); x := FixList.node; OPS.Get (sym);
@@ -1749,6 +1785,17 @@ OPM.LogWStr("  failed");*)
      OPS.Get (sym);
      Expression (z); conval := z.conval;
      OPB.StPar0(z, awaitfn);
+   | FCase:
+     Expression(z); CheckCaseSelector(z);
+     y := x.right.left;
+     WHILE (y # NIL) & OPM.noerr DO
+      apar := y.left;
+      WHILE apar # NIL DO
+       CheckCaseLabel(z.typ.form, apar.typ.form); apar := apar.link
+      END;
+      y := y.link
+     END;
+     conval := z.conval
    | FReturn:
      Expression (z); OPB.Return(z, OPT.topScope^.link)
    END;
@@ -1768,17 +1815,21 @@ OPM.LogWStr("  failed");*)
     ts: OPS.TokenStream;
 
   PROCEDURE CasePart(VAR x: OPT.Node);
-   VAR n: INTEGER; low, high: LONGINT; e: BOOLEAN;
-     tab: CaseTable; cases, lab, y, lastcase: OPT.Node; 
+   VAR n, form: INTEGER; low, high: LONGINT; e: BOOLEAN;
+     tab: CaseTable; selector, cases, lab, y, lastcase: OPT.Node;
   BEGIN
-   FixPhase := TRUE; Expression(x); FixPhase := FALSE; pos := OPM.errpos;
-   IF (x^.class = Ntype) OR (x^.class = Nproc) THEN err(126)
-   ELSIF ~(x^.typ^.form IN {Char..LInt}) THEN err(125)
+   OPS.StartRecording(sym); Expression(x); OPS.StopRecording(ts); pos := OPM.errpos;
+   selector := NIL;
+   IF UndefFlag THEN
+    UndefFlag := FALSE; form := Undef;
+    selector := OPT.NewNode(Ninittd); x := selector;
+    InsertFix(FCase, ts, selector)
+   ELSE CheckCaseSelector(x); form := x.typ.form
    END ;
    CheckSym(of); cases := NIL; lastcase := NIL; n := 0;
    LOOP
     IF sym < bar THEN
-     FixPhase := TRUE; CaseLabelList(lab, x^.typ^.form, n, tab); FixPhase := FALSE;
+     CaseLabelList(lab, form, n, tab);
      CheckSym(colon); StatSeq(y);
      OPB.Construct(Ncasedo, lab, y); OPB.Link(cases, lastcase, lab)
     END ;
@@ -1791,6 +1842,7 @@ OPM.LogWStr("  failed");*)
    e := sym = else;
    IF e THEN OPS.Get(sym); StatSeq(y) ELSE y := NIL END ;
    OPB.Construct(Ncaselse, cases, y); OPB.Construct(Ncase, x, cases);
+   IF selector # NIL THEN selector.right := cases END;
    cases^.conval := OPT.NewConst();
    cases^.conval^.intval := low; cases^.conval^.intval2 := high;
    IF e THEN cases^.conval^.setval := {1} ELSE cases^.conval^.setval := {} END
@@ -2324,7 +2376,7 @@ OPM.LogWStr("  failed");*)
   ptrToRec := NIL;
   nofObjFix := 0; nofTypFix := 0; nofCheck := 0;
   UndefObj := OPT.NewObj(); UndefObj^.mode := Var; UndefObj^.typ := OPT.undftyp; UndefObj^.adr := 0;
-  FixList := NIL; FixPhase := FALSE; UndefFlag := FALSE;
+  FixList := NIL; ParamChecks := NIL; FixPhase := FALSE; UndefFlag := FALSE;
   FixLast := NIL;
   LoopLevel := 0; level := 0;
   scopeLock := FALSE;

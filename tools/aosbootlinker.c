@@ -81,6 +81,7 @@ enum {
     /* AOS heap constants (cf. AosHeap, AosLinker0) */
     AosBlockSize = 32,
     AosProtOfs = 48,           /* AosBlockSize + 16 */
+    AosProtPtrCount = 5,
     AosMinPtrOfs = (int32_t)0xC0000000, /* -0x40000000 */
     AosModuleDescSize = 172,   /* sizeof(AosModules.Module) */
     AosCommandRecSize = 40,    /* Name(32) + proc(4) + parproc(4) */
@@ -90,7 +91,6 @@ enum {
     OFVersion = 0x0AF,
 
     PaddingSize = 64,
-    hiddenTD = 20,
 
     /* FindAdr modes */
     Proc = 0,
@@ -1809,6 +1809,11 @@ static void detect_protected_types(void) {
         for (int32_t i = 0; i < m->nofTds; i++) {
             TypeDesc *t = m->tdescs[i];
             if (!t || t->isProtected) continue;
+            if (strcmp(m->name, "AosModules") == 0 && strcmp(t->name, "Module") == 0) {
+                /* Module SELF uses a monitor even without EXCLUSIVE methods. */
+                t->isProtected = true;
+                continue;
+            }
 
             /* Check each of this type's new methods for CALL Lock */
             for (int32_t j = 0; j < t->nofNewMethods; j++) {
@@ -2294,7 +2299,8 @@ static void read_type(FILE *f, Module *m) {
           td->tdAdr = posAfterTags + needPad * 4;
           assert(((uint32_t)(td->tdAdr + 4) & 4) == 0);
           /* tdSize = block data bytes = from (blockStart+4) to end of sentinel */
-          int32_t dataEnd = td->tdAdr + 4 + 4 + td->nofPtrs * 4 + 4;
+          /* Reserve room for monitor pointers before protection is inferred. */
+          int32_t dataEnd = td->tdAdr + 4 + 4 + (td->nofPtrs + AosProtPtrCount) * 4 + 4;
           td->tdSize = dataEnd - (blockStart + 4);
         }
 
@@ -2800,8 +2806,14 @@ static void dump_types(FILE *out, Module *m, int32_t *next) {
         /* Record size + pointer offsets + sentinel */
         write_i32_le(out, t->size);
         for (int32_t k = 0; k < t->nofPtrs; k++) write_i32_le(out, t->ptrOffset[k]);
-        write_i32_le(out, AosMinPtrOfs - 4 * (t->nofPtrs + 1));
-        *next += 4 + t->nofPtrs * 4 + 4;
+        if (t->isProtected) {
+            /* AosHeap.NewType: awaitingLock, awaitingCond, lockedBy. */
+            for (int32_t k = 0; k < AosProtPtrCount; k++) write_i32_le(out, -36 + k * 4);
+        }
+        int32_t nofPtrs = t->nofPtrs + (t->isProtected ? AosProtPtrCount : 0);
+        write_i32_le(out, AosMinPtrOfs - 4 * (nofPtrs + 1));
+        if (!t->isProtected) write_zeros(out, AosProtPtrCount * 4);
+        *next += 4 + (t->nofPtrs + AosProtPtrCount) * 4 + 4;
 
         /* Compute actual tdSize (block data size) and end-of-block padding */
         int32_t actualTdSize = *next - (blockStart + 4);
@@ -2902,7 +2914,7 @@ static void dump_modules(FILE *out) {
         Module *modsM = find_module_by_name("AosModules");
         if (modsM) {
             for (int32_t i = 0; i < modsM->nofTds; i++) {
-                if (modsM->tdescs[i]->size == AosModuleDescSize) {
+                if (strcmp(modsM->tdescs[i]->name, "Module") == 0) {
                     moduleTypeTag = modsM->tdescs[i]->tdAdr + 4;
                     log_puts("Module type tag (ADR(recsize)) = ");
                     log_hex(moduleTypeTag); log_ln();
@@ -3552,9 +3564,8 @@ static void load_module_body(FILE *f, Module *m, int32_t *base) {
         fixup_links(m, links, nofLinks, dataLinks);
         patch_newrec_for_active_objects(m);
 
-        /* SELF pointer at beginning of constants, only for old OP2 (csize=4).
-         * With --aos compiler (csize=0), const[0] holds real data; skip SELF. */
-        /* put_dword(m->data + m->dataSize, 0, m->modDescAdr); */
+        if (arch == &arch_i386)
+            put_dword(m->data + m->dataSize, 0, m->modDescAdr);
 
         init_types(m);
         m->init = true;
