@@ -2082,8 +2082,9 @@ MODULE OPL; (** non-portable *)
      OPO.GenLW(instr.reg, T0, 0);  (* lo word *)
      OPO.GenLW(hiReg, T0, 4)       (* hi word *)
     ELSE
-     EmitLoad(instr.reg, base, disp, Bit32);       (* lo word *)
-     EmitLoad(hiReg, base, disp + 4, Bit32)         (* hi word *)
+     (* hi word first: instr.reg may be the base register itself *)
+     EmitLoad(hiReg, base, disp + 4, Bit32);        (* hi word *)
+     EmitLoad(instr.reg, base, disp, Bit32)         (* lo word *)
     END;
     SetLRealHi(instr.reg, hiReg)
    END
@@ -2105,7 +2106,7 @@ MODULE OPL; (** non-portable *)
   IF IsSinglePrec(instr) & (op = Fist) THEN
    (* Single-precision REAL to integer: FCVT.W.S *)
    FindFreg(instr.dest, freg);
-   OPO.GenFCVTWS(T0, freg, 1); (* rm=1: RTZ = truncate toward zero *)
+   OPO.GenFCVTWS(T0, freg, 2); (* rm=2: RDN, ENTIER rounds toward -infinity *)
    DecCheckFreg(freg);
    IF (mode IN {RegMem, MemReg}) & (base = noBase) & ~instr.abs THEN
     OPO.EmitAbsLoad(T1, disp, slotOff);
@@ -2361,7 +2362,7 @@ MODULE OPL; (** non-portable *)
    FindFreg(instr.src1, src);
    dummy := none;
    AssignReg(instr.dest, dummy, dummy, dummy);
-   OPO.GenFCVTWS(instr.reg, src, 1); (* rm=1: RTZ = truncate toward zero *)
+   OPO.GenFCVTWS(instr.reg, src, 2); (* rm=2: RDN, ENTIER rounds toward -infinity *)
    DecCheckFreg(src)
   ELSE
    (* Double-precision LONGREAL to integer: call Float64.CvtFI *)

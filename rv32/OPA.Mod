@@ -1210,7 +1210,7 @@ MODULE OPA; (** non-portable *)
     CASE opcode OF
      0: PutWord(073H)           (* ECALL *)
     | 1: PutWord(00100073H)     (* EBREAK *)
-    | 2: PutWord(00FF000FH)     (* FENCE iorw, iorw *)
+    | 2: PutWord(0FF0000FH)     (* FENCE iorw, iorw *)
     | 3: PutWord(010500073H)    (* WFI *)
     END
 
